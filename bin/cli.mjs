@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 
-import { cp, mkdir, access } from 'node:fs/promises';
-import { resolve, dirname, join } from 'node:path';
+import { cp, mkdir, stat } from 'node:fs/promises';
+import { basename, dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createInterface } from 'node:readline';
 
@@ -36,8 +36,32 @@ const SKILLS = {
 const rl = createInterface({ input: process.stdin, output: process.stderr });
 const ask = (q) => new Promise((res) => rl.question(q, res));
 
-async function exists(path) {
-  try { await access(path); return true; } catch { return false; }
+const TOOL_NAMES = new Set(['agents', 'claude', 'all']);
+
+function skillPath(name) {
+  if (name.length === 0 || name === '.' || name === '..')
+    return null;
+  if (name.includes('/') || name.includes('\\') || name.includes('\0'))
+    return null;
+  if (basename(name) !== name)
+    return null;
+
+  const src = resolve(SKILLS_DIR, name);
+  if (relative(SKILLS_DIR, src) !== name)
+    return null;
+  return src;
+}
+
+async function isSkillDirectory(path) {
+  try {
+    const dir = await stat(path);
+    if (!dir.isDirectory())
+      return false;
+    const skill = await stat(join(path, 'SKILL.md'));
+    return skill.isFile();
+  } catch {
+    return false;
+  }
 }
 
 async function listSkills() {
@@ -49,19 +73,26 @@ async function listSkills() {
 }
 
 function normalizeTools(raw) {
-  const names = raw
-    .flatMap((value) => value.split(','))
-    .map((name) => name.trim().toLowerCase())
-    .filter(Boolean);
-
-  if (names.length === 0 || names.includes('all'))
+  if (raw.length === 0)
     return ['agents', 'claude'];
 
-  const unknown = names.filter((name) => !DESTINATIONS[name]);
+  const names = raw
+    .flatMap((value) => value.split(','))
+    .map((name) => name.trim().toLowerCase());
+
+  if (names.some((name) => name === '')) {
+    console.error('  --tools needs a value: agents, claude, or all.');
+    return null;
+  }
+
+  const unknown = names.filter((name) => !TOOL_NAMES.has(name));
   if (unknown.length > 0) {
     console.error(`  Unknown tool "${unknown.join(', ')}". Use agents, claude, or all.`);
     return null;
   }
+
+  if (names.includes('all'))
+    return ['agents', 'claude'];
 
   return [...new Set(names)];
 }
@@ -93,17 +124,42 @@ function parseArgs(argv) {
   return { tools, positionals };
 }
 
+function reportRejected(invalid, missing) {
+  for (const name of invalid)
+    console.error(`  ✗ Skill name "${name}" is not valid`);
+  for (const name of missing)
+    console.error(`  ✗ Skill "${name}" not found`);
+}
+
 async function installSkills(names, tools) {
+  const invalid = [];
   const missing = [];
+  const found = [];
+
   for (const name of names) {
-    if (!await exists(join(SKILLS_DIR, name)))
+    const src = skillPath(name);
+    if (!src) {
+      invalid.push(name);
+      continue;
+    }
+    if (!await isSkillDirectory(src)) {
       missing.push(name);
+      continue;
+    }
+    found.push({ name, src });
   }
 
-  if (missing.length === names.length) {
-    for (const name of missing)
-      console.error(`  ✗ Skill "${name}" not found`);
+  if (invalid.length > 0) {
+    reportRejected(invalid, missing);
+    process.exitCode = 1;
     return;
+  }
+
+  if (missing.length > 0) {
+    reportRejected([], missing);
+    process.exitCode = 1;
+    if (found.length === 0)
+      return;
   }
 
   for (const tool of tools) {
@@ -111,20 +167,16 @@ async function installSkills(names, tools) {
     const targetDir = resolve(process.cwd(), destination.dir);
     await mkdir(targetDir, { recursive: true });
 
-    for (const name of names) {
-      if (missing.includes(name)) {
-        console.error(`  ✗ Skill "${name}" not found`);
-        continue;
-      }
-
-      await cp(join(SKILLS_DIR, name), join(targetDir, name), { recursive: true, force: true });
+    for (const { name, src } of found) {
+      await cp(src, join(targetDir, name), { recursive: true, force: true });
       console.log(`  ✓ ${name} → ${destination.dir}/${name}/`);
     }
 
     console.log(`    ${destination.editors}`);
   }
 
-  console.log('\nDone.');
+  if (missing.length === 0)
+    console.log('\nDone.');
 }
 
 async function interactive(tools) {
@@ -183,6 +235,10 @@ function helpText() {
     --tools=agents    .agents/skills/   Cursor, Codex, Gemini CLI, Antigravity, Copilot, OpenCode
     --tools=claude    .claude/skills/   Claude Code
     --tools=all       both (default)
+
+  A comma-separated list selects several (--tools=agents,claude). all selects
+  both, including when it is combined with another known value. An unknown or
+  empty value exits with an error and writes nothing.
 
   Cursor also reads .claude/skills/. Use --tools=agents when that second copy
   would list each skill twice.

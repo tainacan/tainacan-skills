@@ -11,12 +11,15 @@ From the project that should receive the skills (Node 18+):
 npx tainacan-skills
 ```
 
-The prompt asks which skills to copy. By default each one is written to both directories editors scan:
+The prompt asks which skills to copy. `--tools` chooses the directories. Omit it, or pass `all`, and each skill is written to both:
 
-| Directory | Editors |
-|---|---|
-| `.agents/skills/` | Cursor, OpenAI Codex, Gemini CLI, Google Antigravity, GitHub Copilot, OpenCode |
-| `.claude/skills/` | Claude Code |
+| `--tools` | Directory | Editors |
+|---|---|---|
+| `agents` | `.agents/skills/` | Cursor, OpenAI Codex, Gemini CLI, Google Antigravity, GitHub Copilot, OpenCode |
+| `claude` | `.claude/skills/` | Claude Code |
+| `all` | both of the above | every editor in the rows above |
+
+`all` is the default. A comma-separated list selects more than one directory (`--tools=agents,claude`, or `--tools agents,claude`). `all` selects both even when it appears next to another known value. An unknown value, or an empty one, stops the command with an error and writes nothing.
 
 Cursor also scans `.claude/skills/` for compatibility, so a default install can list each skill twice there. Use `--tools=agents` when the project is opened from Cursor, Codex, or Gemini and does not need a separate Claude Code copy.
 
@@ -27,8 +30,6 @@ npx tainacan-skills install --tools=claude          # Claude Code only
 npx tainacan-skills install                         # all skills, both directories
 npx tainacan-skills list
 ```
-
-`--tools` accepts `agents`, `claude`, or `all` (the default). Several tools are a comma-separated list (`--tools=agents,claude`).
 
 ## Skills
 
